@@ -50,6 +50,24 @@ jobs:
           sys.path.insert(0, skill_dir)
           import skill
 
+          class _ContextProxy:
+              def __init__(self, ctx):
+                  self._ctx = ctx
+              def arc(self, xc, yc, radius, angle1, angle2, anticlockwise=False):
+                  if anticlockwise:
+                      return self._ctx.arc_negative(xc, yc, radius, angle1, angle2)
+                  return self._ctx.arc(xc, yc, radius, angle1, angle2)
+              def __getattr__(self, name):
+                  return getattr(self._ctx, name)
+
+          class _CairoProxy:
+              def __init__(self, mod):
+                  self._mod = mod
+              def Context(self, surface):
+                  return _ContextProxy(self._mod.Context(surface))
+              def __getattr__(self, name):
+                  return getattr(self._mod, name)
+
           def _safe_pil_to_surface(pil_img):
               rgba = np.array(pil_img.convert('RGBA'), dtype=np.uint8)
               bgra = rgba[:, :, [2, 1, 0, 3]]
@@ -59,6 +77,7 @@ jobs:
               surf.mark_dirty()
               return surf
 
+          skill.cairo = _CairoProxy(cairo)
           skill.pil_to_surface = _safe_pil_to_surface
           os.chdir(skill_dir)
           sys.argv = ['skill.py', '--mode', 'qc']
@@ -77,6 +96,24 @@ jobs:
           sys.path.insert(0, os.path.abspath("skill bolo"))
           import skill
 
+          class _ContextProxy:
+              def __init__(self, ctx):
+                  self._ctx = ctx
+              def arc(self, xc, yc, radius, angle1, angle2, anticlockwise=False):
+                  if anticlockwise:
+                      return self._ctx.arc_negative(xc, yc, radius, angle1, angle2)
+                  return self._ctx.arc(xc, yc, radius, angle1, angle2)
+              def __getattr__(self, name):
+                  return getattr(self._ctx, name)
+
+          class _CairoProxy:
+              def __init__(self, mod):
+                  self._mod = mod
+              def Context(self, surface):
+                  return _ContextProxy(self._mod.Context(surface))
+              def __getattr__(self, name):
+                  return getattr(self._mod, name)
+
           def _safe_pil_to_surface(pil_img):
               rgba = np.array(pil_img.convert('RGBA'), dtype=np.uint8)
               bgra = rgba[:, :, [2, 1, 0, 3]]
@@ -86,6 +123,7 @@ jobs:
               surf.mark_dirty()
               return surf
 
+          skill.cairo = _CairoProxy(cairo)
           skill.pil_to_surface = _safe_pil_to_surface
 
           start, end, out_dir = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
