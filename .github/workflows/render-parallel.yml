@@ -6,7 +6,7 @@ on:
 jobs:
   render-shards:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -40,7 +40,30 @@ jobs:
           if [ $END -ge $TOTAL ]; then END=$((TOTAL - 1)); fi
           mkdir -p out/frames
           if [ "${{ matrix.shard }}" = "0" ]; then
-            (cd "skill bolo" && python3 skill.py --mode qc)
+            python3 - << 'EOF'
+          import os
+          import sys
+          import cairo
+          import numpy as np
+
+          skill_dir = os.path.abspath("skill bolo")
+          sys.path.insert(0, skill_dir)
+          import skill
+
+          def _safe_pil_to_surface(pil_img):
+              rgba = np.array(pil_img.convert('RGBA'), dtype=np.uint8)
+              bgra = rgba[:, :, [2, 1, 0, 3]]
+              surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, pil_img.width, pil_img.height)
+              dst = np.frombuffer(surf.get_data(), dtype=np.uint8).reshape((pil_img.height, surf.get_stride() // 4, 4))
+              dst[:, :pil_img.width, :] = bgra
+              surf.mark_dirty()
+              return surf
+
+          skill.pil_to_surface = _safe_pil_to_surface
+          os.chdir(skill_dir)
+          sys.argv = ['skill.py', '--mode', 'qc']
+          skill.main()
+          EOF
             mv "skill bolo/qc_sheet.png" out/qc_sheet.png
           fi
           if [ $START -lt $TOTAL ]; then
@@ -48,9 +71,22 @@ jobs:
             python3 - "$START" "$END" out/frames << 'EOF'
           import os
           import sys
+          import cairo
+          import numpy as np
 
           sys.path.insert(0, os.path.abspath("skill bolo"))
           import skill
+
+          def _safe_pil_to_surface(pil_img):
+              rgba = np.array(pil_img.convert('RGBA'), dtype=np.uint8)
+              bgra = rgba[:, :, [2, 1, 0, 3]]
+              surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, pil_img.width, pil_img.height)
+              dst = np.frombuffer(surf.get_data(), dtype=np.uint8).reshape((pil_img.height, surf.get_stride() // 4, 4))
+              dst[:, :pil_img.width, :] = bgra
+              surf.mark_dirty()
+              return surf
+
+          skill.pil_to_surface = _safe_pil_to_surface
 
           start, end, out_dir = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
           os.makedirs(out_dir, exist_ok=True)
