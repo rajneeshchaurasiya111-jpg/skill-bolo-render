@@ -1,0 +1,111 @@
+name: Skill Bolo Parallel Render (14 Shards)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  render-shards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Cairo, Pillow + Raqm, Noto Devanagari & FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-cairo python3-pil python3-numpy libraqm0 fonts-noto-core fonts-noto-extra fonts-dejavu-core ffmpeg
+          if [ ! -f /usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf ]; then
+            FOUND_DEVA=$(find /usr/share/fonts -iname "*NotoSansDevanagari*Bold*.ttf" -o -iname "*NotoSansDevanagari*Bold*.otf" | head -n 1)
+            if [ -z "$FOUND_DEVA" ]; then
+              FOUND_DEVA=$(find /usr/share/fonts -iname "*Noto*Devanagari*" | head -n 1)
+            fi
+            echo "Resolved Devanagari font: $FOUND_DEVA"
+            if [ -n "$FOUND_DEVA" ]; then
+              sudo mkdir -p /usr/share/fonts/truetype/noto
+              sudo ln -sf "$FOUND_DEVA" /usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf
+            fi
+          fi
+          ls -la /usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf
+          python3 -c "from PIL import features; assert features.check('raqm'), 'raqm missing!'; print('raqm:', features.check('raqm'))"
+      - name: Render Assigned Frame Range + QC Sheet
+        run: |
+          TOTAL=540
+          SHARDS=14
+          CHUNK=$(( (TOTAL + SHARDS - 1) / SHARDS ))
+          START=$(( ${{ matrix.shard }} * CHUNK ))
+          END=$(( START + CHUNK - 1 ))
+          if [ $END -ge $TOTAL ]; then END=$((TOTAL - 1)); fi
+          mkdir -p out/frames
+          if [ "${{ matrix.shard }}" = "0" ]; then
+            (cd "skill bolo" && python3 skill.py --mode qc)
+            mv "skill bolo/qc_sheet.png" out/qc_sheet.png
+          fi
+          if [ $START -lt $TOTAL ]; then
+            echo "Shard ${{ matrix.shard }} rendering frames $START..$END"
+            python3 - "$START" "$END" out/frames << 'EOF'
+          import os
+          import sys
+
+          sys.path.insert(0, os.path.abspath("skill bolo"))
+          import skill
+
+          start, end, out_dir = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+          os.makedirs(out_dir, exist_ok=True)
+          for f in range(start, end + 1):
+              surf = skill.render_frame(f / skill.FPS)
+              surf.write_to_png(os.path.join(out_dir, f"f_{f:04d}.png"))
+              if f % 10 == 0 or f == end:
+                  print(f"Rendered frame {f}/540", flush=True)
+          EOF
+          fi
+      - name: Upload Shard Frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: sb-shard-${{ matrix.shard }}
+          path: out/frames/f_*.png
+          if-no-files-found: ignore
+      - name: Upload QC Contact Sheet
+        if: matrix.shard == 0
+        uses: actions/upload-artifact@v4
+        with:
+          name: Skill-Bolo-QC-Sheet
+          path: out/qc_sheet.png
+
+  merge-final:
+    needs: render-shards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ensure FFmpeg
+        run: |
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - name: Download All Shard Frames
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded_shards
+      - name: Assemble 1080p H.264 MP4 & 6-Shot Contact Sheet
+        run: |
+          mkdir -p merged_frames
+          find downloaded_shards -name "f_*.png" -exec mv -t merged_frames {} +
+          COUNT=$(ls -1 merged_frames/f_*.png | wc -l)
+          echo "Total frames collected: $COUNT"
+          test "$COUNT" -eq 540
+          ffmpeg -y -v error -framerate 30 -i merged_frames/f_%04d.png \
+            -c:v libx264 -crf 18 -preset veryfast -pix_fmt yuv420p -movflags +faststart \
+            reference_style_out.mp4
+          ffmpeg -y -v error -i merged_frames/f_%04d.png \
+            -vf "select='eq(n,36)+eq(n,156)+eq(n,217)+eq(n,306)+eq(n,420)+eq(n,504)',scale=640:-1,tile=3x2" \
+            -frames:v 1 -q:v 2 all_shots_contact_sheet.jpg
+          ls -lh reference_style_out.mp4 all_shots_contact_sheet.jpg
+      - name: Upload Final 1080p Video
+        uses: actions/upload-artifact@v4
+        with:
+          name: Skill-Bolo-1080p
+          path: reference_style_out.mp4
+      - name: Upload All-Shots Contact Sheet
+        uses: actions/upload-artifact@v4
+        with:
+          name: Skill-Bolo-All-Shots-Sheet
+          path: all_shots_contact_sheet.jpg
